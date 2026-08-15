@@ -1,3 +1,4 @@
+//BIT SPENDER FOR PEBBLE v1.51
 #include <pebble.h>
 
 // --- PERSISTENT STORAGE KEYS ---
@@ -5,7 +6,7 @@
 #define KEY_STATS_V4 103
 #define KEY_TIMER_TARGET 104
 #define KEY_TIMER_CATEGORY 105
-#define KEY_STATS_V3 101 // For migrating old data
+#define KEY_STATS_V3 101 
 
 // --- APP CONSTANTS ---
 #define DAILY_BIT_GOAL 10
@@ -15,9 +16,9 @@
 typedef struct {
   int lifetime_bits;
   int active_days;
-  int daily_history[4];   // [0]=-3 days, [1]=-2 days, [2]=Yesterday, [3]=Today
-  int monthly_history[3]; // [0]=-2 months, [1]=Last month, [2]=This month
-  int category_totals[3]; // [0]=Work, [1]=Exercise, [2]=Creative
+  int daily_history[4];   
+  int monthly_history[3]; 
+  int category_totals[3]; 
   int weekday_totals[7];  
   int time_blocks[4];     
   int today_bit_categories[DAILY_BIT_GOAL]; 
@@ -37,7 +38,8 @@ typedef enum {
   STATE_TIMER, 
   STATE_TIMER_CANCEL_CONFIRM,
   STATE_STATS,
-  STATE_RESET_CONFIRM 
+  STATE_RESET_CONFIRM,
+  STATE_RECOVERY // NEW: Secret data recovery menu
 } AppState;
 
 typedef enum {
@@ -65,7 +67,7 @@ static bool s_is_animating = false;
 
 static AppTimer *s_select_timer = NULL;
 static bool s_select_long_triggered = false;
-static bool s_ignore_first_select = true; // Protects against launch ghost-clicks
+static bool s_ignore_first_select = true; 
 
 static const GPathInfo RHOMBUS_PATH_INFO = {
   .num_points = 4,
@@ -73,7 +75,6 @@ static const GPathInfo RHOMBUS_PATH_INFO = {
 };
 static GPath *s_rhombus_path = NULL;
 
-// Enlarged Star Path
 static const GPathInfo STAR_PATH_INFO = {
   .num_points = 10,
   .points = (GPoint []) {{0,-18}, {4,-6}, {16,-4}, {7,4}, {10,16}, {0,9}, {-10,16}, {-7,4}, {-16,-4}, {-4,-6}}
@@ -103,7 +104,7 @@ static void format_logical_time(int logical_min, char* buffer) {
 
 static void check_and_reset_daily_bits() {
   time_t real_t = time(NULL);
-  time_t shifted_t = real_t - (3 * 3600); // 3 AM logical shift
+  time_t shifted_t = real_t - (3 * 3600); 
   
   memset(&s_stats, 0, sizeof(AppStats));
   s_stats.earliest_bit_logical_min = 9999;
@@ -113,7 +114,8 @@ static void check_and_reset_daily_bits() {
   if (persist_exists(KEY_STATS_V4)) {
     persist_read_data(KEY_STATS_V4, &s_stats, sizeof(AppStats));
   } else if (persist_exists(KEY_STATS_V3)) {
-    persist_read_data(KEY_STATS_V3, &s_stats, 60); 
+    // FIXED: The V3 struct was 92 bytes, not 60!
+    persist_read_data(KEY_STATS_V3, &s_stats, 92); 
     persist_delete(KEY_STATS_V3);
   } else {
     s_stats.active_days = 1; 
@@ -280,7 +282,6 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
         int x = (bounds.size.w * s_anim_progress) / 100;
         int y = bounds.size.h - ((bounds.size.h * s_anim_progress) / 100); 
         
-        // Background Sparkles
         for (int p=0; p<12; p++) {
           int sx = (p * 47 + s_anim_progress * 8) % bounds.size.w;
           int sy = (p * 29 + s_anim_progress * 5) % bounds.size.h;
@@ -288,16 +289,14 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
           graphics_fill_circle(ctx, GPoint(sx, sy), (p%3)+1);
         }
 
-        // Draw the 3 Tails (Middle is longest, tiny 3px perpendicular gap)
         graphics_context_set_stroke_color(ctx, GColorWhite);
         graphics_context_set_stroke_width(ctx, 3);
         graphics_draw_line(ctx, GPoint(x, y), GPoint(x - 35, y + 35)); 
         
         graphics_context_set_stroke_width(ctx, 2);
-        graphics_draw_line(ctx, GPoint(x - 3, y - 3), GPoint(x - 28, y + 22)); // Top-left parallel
-        graphics_draw_line(ctx, GPoint(x + 3, y + 3), GPoint(x - 22, y + 28)); // Bottom-right parallel
+        graphics_draw_line(ctx, GPoint(x - 3, y - 3), GPoint(x - 28, y + 22)); 
+        graphics_draw_line(ctx, GPoint(x + 3, y + 3), GPoint(x - 22, y + 28)); 
 
-        // Draw the Star
         gpath_move_to(s_star_path, GPoint(x, y));
         graphics_context_set_fill_color(ctx, GColorYellow);
         gpath_draw_filled(ctx, s_star_path);
@@ -325,7 +324,6 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     graphics_draw_text(ctx, "ACTION LEGEND", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 
                        GRect(0, 15, bounds.size.w, 30), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
                        
-    // Utilizing full vertical space for the help menu
     int y_start = 60;
     int spacing = 30;
     graphics_draw_text(ctx, "UP: Help", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(10, y_start, bounds.size.w-20, 30), GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
@@ -385,6 +383,24 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
                        GRect(0, 80, bounds.size.w, 150), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
   }
   
+  else if (s_current_state == STATE_RECOVERY) {
+    // NEW SCREEN: Data Recovery
+    graphics_context_set_fill_color(ctx, GColorDukeBlue);
+    graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    
+    graphics_draw_text(ctx, "DATA RECOVERY", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 
+                       GRect(0, 10, bounds.size.w, 30), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+                       
+    char rec_txt[64];
+    snprintf(rec_txt, sizeof(rec_txt), "Bits: %d\nDays: %d", s_stats.lifetime_bits, s_stats.active_days);
+    graphics_draw_text(ctx, rec_txt, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 
+                       GRect(0, 50, bounds.size.w, 60), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+
+    graphics_draw_text(ctx, "UP: +10 Bits\nDN: +1 Day\nSEL: Save & Exit", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 
+                       GRect(0, 120, bounds.size.w, 90), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+  }
+
   else if (s_current_state == STATE_STATS) {
     graphics_context_set_fill_color(ctx, GColorOxfordBlue);
     graphics_fill_rect(ctx, bounds, 0, GCornerNone);
@@ -418,7 +434,6 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
       graphics_draw_text(ctx, "LIFETIME", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 
                          GRect(0, 10, bounds.size.w, 30), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       
-      // Utilizing full vertical space for the 6 stats lines
       int st_y = 45;
       int st_sp = 26; 
       
@@ -573,13 +588,15 @@ static void select_single_click_logic() {
     else { 
       persist_write_int(KEY_TIMER_TARGET, time(NULL) + POMODORO_SECONDS);
       persist_write_int(KEY_TIMER_CATEGORY, s_current_category);
-      // Immediately calculate the text so we never see "30:00" flash
       s_timer_seconds = POMODORO_SECONDS;
       snprintf(s_time_text, sizeof(s_time_text), "30:00");
       s_current_state = STATE_TIMER; 
     }
   } else if (s_current_state == STATE_TIMER) {
     s_current_state = STATE_TIMER_CANCEL_CONFIRM; 
+  } else if (s_current_state == STATE_RECOVERY) {
+    persist_write_data(KEY_STATS_V4, &s_stats, sizeof(AppStats));
+    s_current_state = STATE_STATS; 
   } else if (s_current_state == STATE_STATS) {
     s_current_state = STATE_MAIN; 
   }
@@ -600,7 +617,7 @@ static void select_long_timer_callback(void *data) {
 }
 
 static void select_down_handler(ClickRecognizerRef recognizer, void *context) {
-  if (s_ignore_first_select) return; // Prevent ghost click on app launch
+  if (s_ignore_first_select) return; 
   s_select_long_triggered = false;
   int delay = 0;
   if (s_current_state == STATE_MAIN) delay = 500; 
@@ -610,7 +627,7 @@ static void select_down_handler(ClickRecognizerRef recognizer, void *context) {
 }
 
 static void select_up_handler(ClickRecognizerRef recognizer, void *context) {
-  if (s_ignore_first_select) return; // Prevent ghost click on app launch
+  if (s_ignore_first_select) return; 
   if (s_select_timer) {
     app_timer_cancel(s_select_timer);
     s_select_timer = NULL;
@@ -636,6 +653,8 @@ static void up_click_handler(ClickRecognizerRef recognizer, void *context) {
     }
   } else if (s_current_state == STATE_STATS) {
     if (s_current_stats_page > 0) s_current_stats_page--;
+  } else if (s_current_state == STATE_RECOVERY) {
+    s_stats.lifetime_bits += 10;
   } else if (s_current_state == STATE_TIMER_CANCEL_CONFIRM) {
     persist_delete(KEY_TIMER_TARGET);
     persist_delete(KEY_TIMER_CATEGORY);
@@ -674,6 +693,8 @@ static void down_click_handler(ClickRecognizerRef recognizer, void *context) {
     }
   } else if (s_current_state == STATE_STATS) {
     if (s_current_stats_page < STATS_PAGE_INSIGHTS) s_current_stats_page++;
+  } else if (s_current_state == STATE_RECOVERY) {
+    s_stats.active_days += 1;
   } else if (s_current_state == STATE_TIMER_CANCEL_CONFIRM) {
     s_current_state = STATE_TIMER; 
   } else if (s_current_state == STATE_RESET_CONFIRM) {
@@ -682,10 +703,20 @@ static void down_click_handler(ClickRecognizerRef recognizer, void *context) {
   layer_mark_dirty(s_canvas_layer);
 }
 
+// SECRET LONG UP PRESS FOR RECOVERY
+static void up_long_click_handler(ClickRecognizerRef recognizer, void *context) {
+  if (s_current_state == STATE_STATS && s_current_stats_page == STATS_PAGE_OVERVIEW) {
+    s_current_state = STATE_RECOVERY;
+    layer_mark_dirty(s_canvas_layer);
+  }
+}
+
 static void click_config_provider(void *context) {
   window_raw_click_subscribe(BUTTON_ID_SELECT, select_down_handler, select_up_handler, NULL);
   window_single_click_subscribe(BUTTON_ID_UP, up_click_handler);
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click_handler);
+  
+  window_long_click_subscribe(BUTTON_ID_UP, 2000, up_long_click_handler, NULL);
 }
 
 // --- APP INIT ---
@@ -714,7 +745,6 @@ static void init() {
       spend_bit(); 
     } else {
       s_current_state = STATE_TIMER;    
-      // Immediately calculate time left to prevent the "30:00" flash
       s_timer_seconds = target - now;
       int mins = s_timer_seconds / 60;
       int secs = s_timer_seconds % 60;
@@ -722,7 +752,6 @@ static void init() {
     }
   }
   
-  // Protect against ghost clicks on launch (lasts 750ms)
   app_timer_register(750, clear_ignore_callback, NULL);
 
   s_main_window = window_create();
